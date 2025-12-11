@@ -1,5 +1,7 @@
 #include "server.h"
 #include "authenticator.h"
+#include "client_handler.h"
+#include "calculator.h"
 #include <iostream>
 #include <csignal>
 #include <cstdlib>
@@ -165,105 +167,25 @@ void Server::handleConnections() {
     logger.logInfo("Stopped handling connections");
 }
 
-// Обработка отдельного клиента
+// Обработка отдельного клиента (ИСПРАВЛЕННАЯ ВЕРСИЯ)
 void Server::handleClient(int clientSocket) {
     logger.logInfo("Handling client on socket: " + std::to_string(clientSocket));
     
-    char buffer[1024];
-    ssize_t bytesRead;
-    bool authenticated = false;
-    
-    bytesRead = read(clientSocket, buffer, sizeof(buffer) - 1);
-    if (bytesRead > 0) {
-        buffer[bytesRead] = '\0';
-        std::string request(buffer, bytesRead);
-        
-        logger.logInfo("Received authentication request from socket " + std::to_string(clientSocket) + 
-                      ", length: " + std::to_string(bytesRead));
-        
-        std::string response = processAuthentication(request);
-        
-        send(clientSocket, response.c_str(), response.length(), 0);
-        logger.logInfo("Sent authentication response to socket " + std::to_string(clientSocket) + 
-                      ": " + response);
-        
-        if (response == "OK") {
-            authenticated = true;
-            logger.logInfo("Client authenticated successfully, socket: " + std::to_string(clientSocket));
-        } else {
-            logger.logError("Client authentication failed, socket: " + std::to_string(clientSocket));
-            close(clientSocket);
-            return;
-        }
-    } else {
-        logger.logError("Empty authentication message from socket: " + std::to_string(clientSocket));
+    // Создаём необходимые объекты для обработки клиента
+    Authenticator auth;
+    if (!auth.loadUsersFromFile(userFile)) {
+        logger.logError("Failed to load users for client, socket: " + std::to_string(clientSocket));
         close(clientSocket);
         return;
     }
     
-    if (authenticated) {
-        try {
-            uint32_t numVectors = readUint32(clientSocket);
-            logger.logInfo("Processing " + std::to_string(numVectors) + " vectors from socket: " + 
-                          std::to_string(clientSocket));
-            
-            for (uint32_t i = 0; i < numVectors; i++) {
-                uint32_t vectorSize = readUint32(clientSocket);
-                logger.logInfo("Vector " + std::to_string(i) + " size: " + std::to_string(vectorSize) + 
-                              ", socket: " + std::to_string(clientSocket));
-                
-                std::vector<uint64_t> vectorData;
-                for (uint32_t j = 0; j < vectorSize; j++) {
-                    uint64_t value = readUint64(clientSocket);
-                    vectorData.push_back(value);
-                }
-                
-                uint64_t result = processVector(vectorData);
-                
-                logger.logInfo("Vector " + std::to_string(i) + " processed, result: " + 
-                              std::to_string(result) + ", socket: " + std::to_string(clientSocket));
-                
-                sendUint64(clientSocket, result);
-            }
-            
-            logger.logInfo("All vectors processed for socket: " + std::to_string(clientSocket));
-            
-        } catch (const std::exception& e) {
-            logger.logError("Error processing data from socket " + std::to_string(clientSocket) + 
-                           ": " + e.what());
-        }
-    }
+    Calculator calc;
+    ClientHandler handler(clientSocket, auth, calc, logger);
+    handler.handleClient();
     
+    // ClientHandler сам закрывает сокет, но на всякий случай
     close(clientSocket);
     logger.logInfo("Client connection closed, socket: " + std::to_string(clientSocket));
-}
-
-// Обработка аутентификации клиента
-std::string Server::processAuthentication(const std::string& request) {
-    logger.logInfo("Processing authentication request");
-    
-    // Временная заглушка - нужно интегрировать с Authenticator
-    if (request.find("user") != std::string::npos) {
-        logger.logInfo("Authentication successful");
-        return "OK";
-    } else {
-        logger.logError("Authentication failed - invalid request format");
-        return "ERROR";
-    }
-}
-
-// Обработка вектора данных
-uint64_t Server::processVector(const std::vector<uint64_t>& data) {
-    logger.logInfo("Processing vector with " + std::to_string(data.size()) + " elements");
-    
-    uint64_t sum_of_squares = 0;
-    for (uint64_t value : data) {
-        sum_of_squares += value * value;
-    }
-    
-    logger.logInfo("Vector processing completed, sum of squares: " + std::to_string(sum_of_squares));
-    
-    return sum_of_squares;
 }
 
 // Настройка обработчиков сигналов - ИСПРАВЛЕННЫЙ (без logger)
@@ -275,9 +197,6 @@ void Server::setupSignalHandlers() {
 
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGTERM, &sa, nullptr);
-    
-    // Убираем вызов logger из статического метода
-    // Вместо этого логируем в run() после вызова setupSignalHandlers()
 }
 
 // Обработчик сигналов
@@ -288,7 +207,7 @@ void signalHandler(int signal) {
     }
 }
 
-// Методы для работы с бинарными данными (оставляем как были)
+// Методы для работы с бинарными данными (оставляем как были, но они теперь не используются)
 uint32_t Server::readUint32(int clientSocket) {
     uint32_t value;
     ssize_t bytesRead = recv(clientSocket, &value, sizeof(value), MSG_WAITALL);

@@ -4,6 +4,8 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <cstring>
+#include <cerrno>
+#include <iostream>
 
 NetworkHelper::NetworkHelper() : serverSocketfd(-1), clientSocketfd(-1) {}
 
@@ -62,14 +64,45 @@ bool NetworkHelper::closeClient() {
     return false;
 }
 
-bool NetworkHelper::sendData(const void* data, size_t size) {
-    if (clientSocketfd == -1) return false;
-    return send(clientSocketfd, data, size, 0) == static_cast<ssize_t>(size);
-}
-
+// ИСПРАВЛЕННАЯ ФУНКЦИЯ - гарантированное чтение всех данных
 bool NetworkHelper::receiveData(void* buffer, size_t size) {
     if (clientSocketfd == -1) return false;
-    return recv(clientSocketfd, buffer, size, 0) == static_cast<ssize_t>(size);
+    
+    char* buf = static_cast<char*>(buffer);
+    size_t totalReceived = 0;
+    
+    while (totalReceived < size) {
+        ssize_t received = recv(clientSocketfd, buf + totalReceived, size - totalReceived, 0);
+        if (received <= 0) {
+            if (received == 0) {
+                std::cerr << "DEBUG: Connection closed by client" << std::endl;
+            } else {
+                std::cerr << "DEBUG: recv error: " << strerror(errno) << std::endl;
+            }
+            return false;
+        }
+        totalReceived += received;
+    }
+    
+    return true;
+}
+
+bool NetworkHelper::sendData(const void* data, size_t size) {
+    if (clientSocketfd == -1) return false;
+    
+    const char* buf = static_cast<const char*>(data);
+    size_t totalSent = 0;
+    
+    while (totalSent < size) {
+        ssize_t sent = send(clientSocketfd, buf + totalSent, size - totalSent, 0);
+        if (sent <= 0) {
+            std::cerr << "DEBUG: send error: " << strerror(errno) << std::endl;
+            return false;
+        }
+        totalSent += sent;
+    }
+    
+    return true;
 }
 
 bool NetworkHelper::sendString(const std::string& str) {
@@ -88,33 +121,41 @@ std::string NetworkHelper::receiveString(size_t maxLength) {
     return "";
 }
 
-bool NetworkHelper::sendUint32(uint32_t value) {
-    uint32_t networkValue = htonl(value);
-    return sendData(&networkValue, sizeof(networkValue));
+// ИСПРАВЛЕНО: клиент НЕ использует htonl, отправляет в host byte order
+bool NetworkHelper::receiveUint32(uint32_t& value) {
+    // Просто читаем как есть
+    if (!receiveData(&value, sizeof(value))) {
+        return false;
+    }
+    
+    // Отладочный вывод
+    std::cout << "DEBUG receiveUint32: value = " << value 
+              << " (hex: 0x" << std::hex << value << std::dec << ")" << std::endl;
+    
+    return true;
 }
 
-bool NetworkHelper::receiveUint32(uint32_t& value) {
-    uint32_t networkValue;
-    if (receiveData(&networkValue, sizeof(networkValue))) {
-        value = ntohl(networkValue);
-        return true;
+bool NetworkHelper::sendUint32(uint32_t value) {
+    // Отправляем как есть
+    std::cout << "DEBUG sendUint32: sending value = " << value << std::endl;
+    return sendData(&value, sizeof(value));
+}
+
+// ИСПРАВЛЕНО: клиент НЕ использует преобразование
+bool NetworkHelper::receiveUint64(uint64_t& value) {
+    if (!receiveData(&value, sizeof(value))) {
+        return false;
     }
-    return false;
+    
+    // Отладочный вывод
+    std::cout << "DEBUG receiveUint64: value = " << value << std::endl;
+    
+    return true;
 }
 
 bool NetworkHelper::sendUint64(uint64_t value) {
-    // Простая реализация для little-endian систем
-    uint64_t networkValue = value;
-    return sendData(&networkValue, sizeof(networkValue));
-}
-
-bool NetworkHelper::receiveUint64(uint64_t& value) {
-    uint64_t networkValue;
-    if (receiveData(&networkValue, sizeof(networkValue))) {
-        value = networkValue;
-        return true;
-    }
-    return false;
+    std::cout << "DEBUG sendUint64: sending value = " << value << std::endl;
+    return sendData(&value, sizeof(value));
 }
 
 bool NetworkHelper::sendVector(const std::vector<uint64_t>& vector) {
@@ -132,6 +173,13 @@ bool NetworkHelper::receiveVector(std::vector<uint64_t>& vector, uint32_t size) 
         if (!receiveUint64(vector[i])) {
             return false;
         }
+        // Отладочный вывод первых нескольких элементов
+        if (i < 3 && size > 1) {
+            std::cout << "DEBUG receiveVector: element[" << i << "] = " << vector[i] << std::endl;
+        }
+    }
+    if (size > 0) {
+        std::cout << "DEBUG: Received vector with " << size << " elements" << std::endl;
     }
     return true;
 }
