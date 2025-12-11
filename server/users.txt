@@ -1,0 +1,3 @@
+user P@ssW0rd
+admin Admin123
+test TestPassword
