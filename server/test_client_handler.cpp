@@ -15,7 +15,7 @@ namespace TestClientHandlerHelpers {
 
     void createTestUsersFile() {
         ofstream file(TEST_USERS_FILE);
-        file << "testuser:TestPassword123\n";
+        file << "testuser TestPassword123\n";
         file.close();
     }
 
@@ -31,7 +31,8 @@ TEST(ClientHandler_AuthenticationMessageParsing) {
     Authenticator auth;
     Logger logger(TestClientHandlerHelpers::TEST_LOG_FILE);
     
-    auth.loadUsersFromFile(TestClientHandlerHelpers::TEST_USERS_FILE);
+    bool loaded = auth.loadUsersFromFile(TestClientHandlerHelpers::TEST_USERS_FILE);
+    CHECK(loaded);
     
     string login = "testuser";
     string salt = "4F9C429F5C6884DB";
@@ -51,4 +52,13 @@ TEST(ClientHandler_VectorProcessing) {
     uint64_t result = calc.computeSumOfSquares(testVector);
     
     CHECK_EQUAL(55, result);
+}
+
+TEST(ClientHandler_EmptyVectorProcessing) {
+    Calculator calc;
+    
+    vector<uint64_t> testVector;
+    uint64_t result = calc.computeSumOfSquares(testVector);
+    
+    CHECK_EQUAL(0, result);
 }
